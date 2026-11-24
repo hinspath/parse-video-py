@@ -404,6 +404,110 @@
             color: #555;
         }
 
+        .stats-clear {
+            color: var(--accent-dark);
+            font-size: 13px;
+            padding-inline: 10px;
+        }
+
+        .parse-stats button:disabled {
+            cursor: default;
+            opacity: 0.55;
+        }
+
+        .stats-details {
+            border-top: 1px solid var(--line);
+            margin-top: 16px;
+            padding-top: 14px;
+        }
+
+        .stats-details h3 {
+            margin: 0 0 10px;
+            font-size: 15px;
+        }
+
+        .stats-details-status {
+            margin: 8px 0;
+            font-size: 12px;
+        }
+
+        .stats-log-scroll {
+            max-height: 440px;
+            overflow-y: auto;
+            border: 1px solid var(--line);
+            border-radius: 8px;
+            background: #fff;
+        }
+
+        .stats-log {
+            list-style: none;
+            padding: 0;
+            margin: 0;
+        }
+
+        .stats-log li {
+            display: grid;
+            gap: 6px;
+            padding: 10px 11px;
+        }
+
+        .stats-log li + li {
+            border-top: 1px solid var(--line);
+        }
+
+        .stats-log-meta {
+            display: flex;
+            flex-wrap: wrap;
+            justify-content: space-between;
+            gap: 4px 10px;
+            font-size: 12px;
+            color: #555;
+            font-variant-numeric: tabular-nums;
+        }
+
+        .stats-log-result {
+            color: #146744;
+            font-weight: 700;
+        }
+
+        .stats-log-result.failed {
+            color: #ad1b34;
+        }
+
+        .stats-log-link {
+            display: block;
+            min-width: 0;
+            font-family: Consolas, "Courier New", monospace;
+            font-size: 12px;
+            line-height: 1.5;
+            overflow-wrap: anywhere;
+        }
+
+        a.stats-log-link:hover,
+        a.stats-log-link:focus-visible {
+            text-decoration: underline;
+        }
+
+        .stats-pagination {
+            display: flex;
+            align-items: center;
+            flex-wrap: wrap;
+            justify-content: space-between;
+            gap: 6px;
+            margin-top: 10px;
+            font-size: 12px;
+            font-variant-numeric: tabular-nums;
+        }
+
+        .stats-pagination .btn {
+            padding-inline: 8px;
+        }
+
+        .parse-stats :is(button, a, select, [tabindex]):focus-visible {
+            outline: 2px solid var(--accent-dark);
+            outline-offset: 2px;
+        }
+
         .toast {
             position: fixed;
             left: 50%;
@@ -457,6 +561,7 @@
             <section class="panel parse-stats" aria-labelledby="parseStatsTitle">
                 <div class="panel-title">
                     <h2 id="parseStatsTitle">解析成功率</h2>
+                    <button class="btn btn-line stats-clear" id="clearParseStatsBtn" type="button" disabled>一键清空</button>
                 </div>
                 <div class="stats-controls">
                     <label>时间范围
@@ -494,6 +599,28 @@
                     <h3>失败原因</h3>
                     <ul id="parseStatsReasons"></ul>
                 </div>
+                <section class="stats-details" aria-labelledby="parseStatsDetailsTitle">
+                    <h3 id="parseStatsDetailsTitle">解析明细</h3>
+                    <p class="status stats-details-status">上线后逐条记录，保留 30 天。</p>
+                    <div class="stats-controls">
+                        <label>解析结果
+                            <select id="parseStatsResult">
+                                <option value="all">全部结果</option>
+                                <option value="success">成功</option>
+                                <option value="failed">失败</option>
+                            </select>
+                        </label>
+                    </div>
+                    <p class="status stats-details-status" id="parseStatsDetailsStatus" role="status"></p>
+                    <div class="stats-log-scroll" id="parseStatsScroll" role="region" aria-labelledby="parseStatsDetailsTitle" tabindex="0" hidden>
+                        <ol class="stats-log" id="parseStatsEntries"></ol>
+                    </div>
+                    <nav class="stats-pagination" aria-label="解析明细分页">
+                        <button class="btn btn-line" id="parseStatsPrev" type="button" disabled>上一页</button>
+                        <span id="parseStatsPage">第 1 / 1 页</span>
+                        <button class="btn btn-line" id="parseStatsNext" type="button" disabled>下一页</button>
+                    </nav>
+                </section>
             </section>
             <section class="panel">
                 <p class="status">进入后台前会先进行浏览器鉴权；敏感操作直接使用当前登录态提交，不需要把 API Token 放在前端页面。</p>
@@ -581,6 +708,8 @@
         const $ = (id) => document.getElementById(id);
         let toastTimer = null;
         let parseStatsRequest = 0;
+        let parseStatsPaging = { page: 1, pages: 1, through: null };
+        let parseStatsClearing = false;
         const statsPlatformNames = {
             douyin: "抖音", redbook: "小红书", kuaishou: "快手", bilibili: "B站",
             weibo: "微博", jimeng: "即梦", cctv: "央视网", sohu: "搜狐视频", qqvideo: "腾讯视频",
@@ -634,19 +763,72 @@
                 return row;
             }));
             $("parseStatsFailures").hidden = !failures.length;
+            renderParseStatsDetails(data?.details);
         }
 
-        async function loadParseStats() {
+        function renderParseStatsDetails(details) {
+            const { items, total, page, pages, through } = details ||
+                { items: [], total: 0, page: 1, pages: 1, through: null };
+            parseStatsPaging = { page, pages, through };
+            const list = $("parseStatsEntries");
+            const scroll = $("parseStatsScroll");
+            list.replaceChildren(...items.map((item) => {
+                const row = document.createElement("li");
+                const meta = document.createElement("div");
+                meta.className = "stats-log-meta";
+                const time = document.createElement("time");
+                time.dateTime = item.occurred_at;
+                time.textContent = item.occurred_at.slice(0, 19).replace("T", " ");
+                const result = document.createElement("span");
+                const successful = item.outcome === "success";
+                result.className = successful ? "stats-log-result" : "stats-log-result failed";
+                result.textContent = successful ? "成功" : statsReasonNames[item.outcome] || "其他异常";
+                meta.append(time, result);
+
+                const context = document.createElement("div");
+                const channel = item.channel === "web" ? "网页版" : "小程序";
+                const platform = statsPlatformNames[item.platform] || item.platform;
+                context.className = "stats-log-meta";
+                context.textContent = `${channel} · ${platform} · ${item.duration_ms} ms`;
+
+                const link = document.createElement(/^https?:\/\//i.test(item.url || "") ? "a" : "span");
+                link.className = "stats-log-link";
+                link.textContent = item.url || "无有效分享链接";
+                if (link.tagName === "A") {
+                    link.href = item.url;
+                    link.target = "_blank";
+                    link.rel = "noopener noreferrer";
+                }
+                row.append(meta, context, link);
+                return row;
+            }));
+            scroll.hidden = items.length === 0;
+            scroll.scrollTop = 0;
+            $("parseStatsDetailsStatus").textContent = details
+                ? (total ? `共 ${total} 条 · 北京时间` : "当前筛选暂无逐条记录")
+                : "";
+            $("parseStatsPage").textContent = `第 ${page} / ${pages} 页`;
+            $("parseStatsPrev").disabled = page <= 1;
+            $("parseStatsNext").disabled = page >= pages;
+        }
+
+        async function loadParseStats(page = 1, through = null) {
+            if (parseStatsClearing) return;
             const request = ++parseStatsRequest;
             const status = $("parseStatsStatus");
             const refresh = $("refreshParseStatsBtn");
+            const clear = $("clearParseStatsBtn");
             const params = new URLSearchParams({
                 days: $("parseStatsDays").value,
-                channel: $("parseStatsChannel").value
+                channel: $("parseStatsChannel").value,
+                result: $("parseStatsResult").value,
+                page
             });
+            if (through !== null) params.set("through", through);
             renderParseStats();
             status.textContent = "正在读取解析统计...";
             refresh.disabled = true;
+            clear.disabled = true;
             try {
                 const response = await fetch(`/api/admin/parse_stats?${params}`, { cache: "no-store" });
                 if (response.status === 401) throw new Error("请重新登录后台");
@@ -656,10 +838,33 @@
                 renderParseStats(data);
                 const dates = data.start === data.end ? data.end : `${data.start} 至 ${data.end}`;
                 status.textContent = `${dates}（北京时间）${data.overall.total ? "" : " · 暂无解析记录"}`;
+                clear.disabled = false;
             } catch (error) {
                 if (request === parseStatsRequest) status.textContent = `读取失败：${error.message}`;
             } finally {
                 if (request === parseStatsRequest) refresh.disabled = false;
+            }
+        }
+
+        async function clearParseStats() {
+            if (parseStatsClearing || !window.confirm("清空所有日期和入口的解析汇总及明细？此操作无法撤销。")) return;
+            const button = $("clearParseStatsBtn");
+            parseStatsClearing = true;
+            button.disabled = true;
+            $("refreshParseStatsBtn").disabled = true;
+            try {
+                const response = await fetch("/api/admin/parse_stats", {
+                    method: "DELETE",
+                    cache: "no-store"
+                });
+                if (response.status === 401) throw new Error("请重新登录后台");
+                if (!response.ok) throw new Error("请稍后重试");
+                showToast("解析统计已清空");
+            } catch (error) {
+                showToast(`清空失败：${error.message}`);
+            } finally {
+                parseStatsClearing = false;
+                loadParseStats();
             }
         }
 
@@ -906,9 +1111,17 @@
         $("disableWebProxyBtn").addEventListener("click", () => setWebProxyMode(false));
         $("refreshDomainsBtn").addEventListener("click", loadDomains);
         $("clearDomainsBtn").addEventListener("click", clearDomains);
-        $("parseStatsDays").addEventListener("change", loadParseStats);
-        $("parseStatsChannel").addEventListener("change", loadParseStats);
-        $("refreshParseStatsBtn").addEventListener("click", loadParseStats);
+        $("parseStatsDays").addEventListener("change", () => loadParseStats());
+        $("parseStatsChannel").addEventListener("change", () => loadParseStats());
+        $("parseStatsResult").addEventListener("change", () => loadParseStats());
+        $("refreshParseStatsBtn").addEventListener("click", () => loadParseStats());
+        $("clearParseStatsBtn").addEventListener("click", clearParseStats);
+        $("parseStatsPrev").addEventListener("click", () => {
+            loadParseStats(parseStatsPaging.page - 1, parseStatsPaging.through);
+        });
+        $("parseStatsNext").addEventListener("click", () => {
+            loadParseStats(parseStatsPaging.page + 1, parseStatsPaging.through);
+        });
 
         loadCookieStatus();
         loadProxyMode();

@@ -13,7 +13,7 @@ from typing import Literal
 from urllib.parse import unquote, urlparse
 
 import httpx
-from fastapi import FastAPI, Request
+from fastapi import FastAPI, Query, Request
 from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import HTMLResponse, JSONResponse, StreamingResponse
 from fastapi.templating import Jinja2Templates
@@ -360,10 +360,11 @@ async def _parse_share_url_payload(
     request: Request | None = None,
     include_web_proxy: bool = False,
 ):
+    started = time.monotonic()
     channel = "web" if include_web_proxy else "miniprogram"
     video_share_url = extract_url(url)
     if video_share_url is None:
-        await _record_parse_outcome(channel, "unknown", "invalid_link")
+        await _record_parse_outcome(channel, "unknown", "invalid_link", None, started)
         return {
             "code": 400,
             "msg": "未检测到有效的分享链接",
@@ -390,14 +391,22 @@ async def _parse_share_url_payload(
         if request_cookie_token is not None:
             DouYin.reset_request_cookie(request_cookie_token)
 
-    await _record_parse_outcome(channel, platform, outcome)
+    await _record_parse_outcome(channel, platform, outcome, video_share_url, started)
     return payload
 
 
-async def _record_parse_outcome(channel: str, platform: str, outcome: str) -> None:
+async def _record_parse_outcome(
+    channel: str, platform: str, outcome: str, url: str | None, started: float
+) -> None:
     try:
         await run_in_threadpool(
-            parse_stats.record_outcome, PARSE_STATS_FILE, channel, platform, outcome
+            parse_stats.record_outcome,
+            PARSE_STATS_FILE,
+            channel,
+            platform,
+            outcome,
+            url,
+            round((time.monotonic() - started) * 1000),
         )
     except (OSError, sqlite3.Error) as err:
         logger.warning("Parse statistics could not be recorded: %s", type(err).__name__)
@@ -940,6 +949,9 @@ def read_parse_stats(
     request: Request,
     days: Literal["1", "2", "7", "30"] = "7",
     channel: Literal["all", "miniprogram", "web"] = "all",
+    page: int = Query(default=1, ge=1),
+    result: Literal["all", "success", "failed"] = "all",
+    through: int | None = Query(default=None, ge=0, le=2**63 - 1),
 ):
     headers = {"Cache-Control": "private, no-store"}
     if not _admin_basic_auth_is_valid(request):
@@ -947,7 +959,9 @@ def read_parse_stats(
         response.headers.update(headers)
         return response
     try:
-        data = parse_stats.read_summary(PARSE_STATS_FILE, int(days), channel)
+        data = parse_stats.read_summary(
+            PARSE_STATS_FILE, int(days), channel, page, result, through
+        )
     except (OSError, sqlite3.Error) as err:
         logger.warning("Parse statistics could not be read: %s", type(err).__name__)
         return JSONResponse(
@@ -956,6 +970,25 @@ def read_parse_stats(
             headers=headers,
         )
     return JSONResponse({"code": 200, "data": data}, headers=headers)
+
+
+@app.delete("/api/admin/parse_stats", include_in_schema=False)
+def clear_parse_stats(request: Request):
+    headers = {"Cache-Control": "private, no-store"}
+    if not _admin_basic_auth_is_valid(request):
+        response = _admin_basic_auth_response()
+        response.headers.update(headers)
+        return response
+    try:
+        parse_stats.clear(PARSE_STATS_FILE)
+    except (OSError, sqlite3.Error) as err:
+        logger.warning("Parse statistics could not be cleared: %s", type(err).__name__)
+        return JSONResponse(
+            {"code": 503, "msg": "清空失败，请稍后重试"},
+            status_code=503,
+            headers=headers,
+        )
+    return JSONResponse({"code": 200, "msg": "解析统计已清空"}, headers=headers)
 
 
 @app.post("/api/update_cookie")
