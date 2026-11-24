@@ -1,3 +1,4 @@
+import asyncio
 import json
 
 import httpx
@@ -110,6 +111,61 @@ async def test_login_redirect_retries_share_url_with_fallback(monkeypatch):
     assert [request.headers["User-Agent"] for request in share_requests] == list(
         RedBook._USER_AGENTS
     )
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("timeout_type", [httpx.ConnectTimeout, httpx.ReadTimeout])
+async def test_upstream_timeout_retries_from_share_url(monkeypatch, timeout_type):
+    attempts = []
+
+    def handler(request):
+        if str(request.url) == SHARE_URL:
+            attempts.append(request.headers["User-Agent"])
+            return httpx.Response(302, headers={"Location": NOTE_URL})
+        if len(attempts) == 1:
+            raise timeout_type("", request=request)
+        return httpx.Response(200, text=_note_html())
+
+    _mock_client(monkeypatch, handler)
+    info = await RedBook().parse_share_url(SHARE_URL)
+
+    assert info.video_url == VIDEO_URL
+    assert attempts == list(RedBook._USER_AGENTS)
+
+
+@pytest.mark.asyncio
+async def test_share_redirect_chain_deadline_uses_fallback(monkeypatch):
+    attempts = []
+
+    async def handler(request):
+        if str(request.url) == SHARE_URL:
+            attempts.append(request.headers["User-Agent"])
+            return httpx.Response(302, headers={"Location": NOTE_URL})
+        if len(attempts) == 1:
+            await asyncio.Event().wait()
+        return httpx.Response(200, text=_note_html())
+
+    monkeypatch.setattr(RedBook, "_NOTE_ATTEMPT_TIMEOUT", 0.05)
+    _mock_client(monkeypatch, handler)
+    info = await RedBook().parse_share_url(SHARE_URL)
+
+    assert info.video_url == VIDEO_URL
+    assert attempts == list(RedBook._USER_AGENTS)
+
+
+@pytest.mark.asyncio
+async def test_both_upstream_attempts_timeout_with_clear_error(monkeypatch):
+    attempts = []
+
+    def handler(request):
+        attempts.append(request.headers["User-Agent"])
+        raise httpx.ReadTimeout("", request=request)
+
+    _mock_client(monkeypatch, handler)
+    with pytest.raises(httpx.TimeoutException, match="小红书上游请求超时"):
+        await RedBook().parse_share_url(SHARE_URL)
+
+    assert attempts == list(RedBook._USER_AGENTS)
 
 
 @pytest.mark.asyncio

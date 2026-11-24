@@ -1,3 +1,5 @@
+import asyncio
+import logging
 import re
 from collections import Counter
 from urllib.parse import urlparse
@@ -8,11 +10,15 @@ import httpx
 from .base import BaseParser, ImgInfo, VideoAuthor, VideoInfo, VideoQuality
 
 
+logger = logging.getLogger(__name__)
+
+
 class RedBook(BaseParser):
     """
     小红书
     """
 
+    _NOTE_ATTEMPT_TIMEOUT = 8.0
     _MOBILE_USER_AGENT = (
         "Mozilla/5.0 (iPhone; CPU iPhone OS 17_5 like Mac OS X) "
         "AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.5 "
@@ -30,13 +36,31 @@ class RedBook(BaseParser):
             flags=re.DOTALL,
         )
         last_error = "小红书暂未返回笔记内容，请稍后重试或重新分享链接"
+        last_timeout: Exception | None = None
         async with httpx.AsyncClient(follow_redirects=True) as client:
             for user_agent in self._USER_AGENTS:
-                # Retry from the share URL without cookies set by a blocked page.
+                # Restart from the original share URL with a clean cookie jar.
                 client.cookies.clear()
-                response = await client.get(
-                    share_url, headers={"User-Agent": user_agent}
-                )
+                last_timeout = None
+                try:
+                    # Bound the full redirect chain in addition to HTTPX's per-step limits.
+                    response = await asyncio.wait_for(
+                        client.get(share_url, headers={"User-Agent": user_agent}),
+                        timeout=self._NOTE_ATTEMPT_TIMEOUT,
+                    )
+                except (httpx.TimeoutException, asyncio.TimeoutError) as error:
+                    last_timeout = error
+                    # A timeout can happen before a valid HTTP response exists.
+                    # Let the existing mobile fallback handle it within this parse.
+                    logger.warning(
+                        "Redbook %s request timed out (%s, host=%s)",
+                        "mobile" if user_agent == self._MOBILE_USER_AGENT else "desktop",
+                        type(error).__name__,
+                        error.request.url.host
+                        if isinstance(error, httpx.TimeoutException)
+                        else urlparse(share_url).hostname,
+                    )
+                    continue
                 if response.status_code in (401, 403, 429):
                     last_error = "小红书暂时限制了访问，请稍后重试"
                     continue
@@ -58,6 +82,10 @@ class RedBook(BaseParser):
                 if data:
                     break
             else:
+                if last_timeout is not None:
+                    raise httpx.TimeoutException(
+                        "小红书上游请求超时，请稍后重试"
+                    ) from last_timeout
                 raise ValueError(last_error)
 
             video_streams = self._get_video_streams(data)
