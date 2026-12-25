@@ -4,7 +4,7 @@
    * [生产部署](#生产部署)
    * [依赖模块](#依赖模块)
 
-Python短视频去水印, 视频目前支持25个平台, 图集目前支持5个平台, 欢迎各位Star。
+Python短视频去水印，支持多平台视频、图集和 Live Photo。
 > 💡tips
 > 1. 出现解析失败可在 issue 中提问，请提供可用于复现的平台信息、分享链接.
 > 2. 使用时, 请尽量使用app分享链接, 电脑网页版未做充分测试.
@@ -53,6 +53,7 @@ Python短视频去水印, 视频目前支持25个平台, 图集目前支持5个�
 | 平台       | 状态 |
 |----------|----|
 | 小红书      | ✔  |
+| 微信视频号 | ✔（需配置腾讯元宝 Cookie） |
 | 皮皮虾      | ✔  |
 | 抖音短视频    | ✔  |
 | 火山短视频    | ✔  |
@@ -218,6 +219,18 @@ docker run -d \
 | `dy-python-api` | PM2 中 Python API 服务名 |
 
 `.runtime/douyin_cookie.txt` 是敏感文件，不要提交到 GitHub，也不要放到 `public/uploads` 目录。
+
+### 微信视频号
+
+在 `/admin` 的「全局平台 Cookies → 腾讯元宝」保存本人登录元宝网页后的 Cookie。
+服务端只保留 `hy_user`、`hy_token`，存放在 `PLATFORM_COOKIE_FILE`（默认
+`.runtime/platform_cookies.json`）。不要提交此文件、发送登录凭据或将它们写入小程序。
+留空不变，输入 `CLEAR` 清除。保存状态不代表登录仍有效，失效时需重新登录并更新。
+
+支持 `https://weixin.qq.com/sph/分享码` 和 `https://mp.weixin.qq.com/sph/分享码`。
+解析公开且有权保存的作品时，后端通过腾讯元宝取得预览信息，再向视频号请求媒体详情。
+默认优先 H.264，其他可用编码放在 `video_urls` 中。接口流程参考
+[wxsph](https://github.com/sanmu1019/wxsph)，不依赖外部解析服务。
 
 ## 下载代理开关
 

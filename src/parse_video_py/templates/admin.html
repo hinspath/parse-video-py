@@ -632,7 +632,7 @@
                 <div class="panel-title">
                     <h2>全局平台 Cookies</h2>
                 </div>
-                <p class="status">用户没有设置自己的 Cookie 时，后端会使用这里保存的全局 Cookie。当前抖音已接入；其它平台先保存，后面解析器接入后直接启用。留空表示保持原值，输入 CLEAR 表示清空该平台。</p>
+                <p class="status">抖音优先使用用户自己的 Cookie。微信视频号使用此处的腾讯元宝 Cookie，其他平台暂仅保存。留空保持原值，输入 CLEAR 清空该平台。</p>
                 <div class="cookie-grid">
                     <div class="cookie-row">
                         <span class="cookie-platform">红书</span>
@@ -658,6 +658,11 @@
                         <span class="cookie-platform">微博</span>
                         <input id="globalCookieWeibo" type="text" placeholder="留空保持原值，输入 CLEAR 清空">
                         <span class="cookie-state" id="stateWeibo">未读取</span>
+                    </div>
+                    <div class="cookie-row">
+                        <label class="cookie-platform" for="globalCookieYuanbao">腾讯元宝</label>
+                        <input id="globalCookieYuanbao" type="password" autocomplete="new-password" spellcheck="false" placeholder="视频号：元宝 Cookie">
+                        <span class="cookie-state" id="stateYuanbao">未读取</span>
                     </div>
                 </div>
                 <div class="button-row">
@@ -711,6 +716,7 @@
         let parseStatsPaging = { page: 1, pages: 1, through: null };
         let parseStatsClearing = false;
         const statsPlatformNames = {
+            wechat_channels: "微信视频号",
             douyin: "抖音", redbook: "小红书", kuaishou: "快手", bilibili: "B站",
             weibo: "微博", jimeng: "即梦", cctv: "央视网", sohu: "搜狐视频", qqvideo: "腾讯视频",
             xigua: "西瓜视频", twitter: "X / Twitter", unknown: "未识别",
@@ -720,6 +726,7 @@
             quanminkge: "全民K歌", sixroom: "六间房", xinpianchang: "新片场", haokan: "好看视频"
         };
         const statsReasonNames = {
+            yuanbao_session: "元宝 Cookie 未配置或已失效",
             invalid_link: "未检测到有效链接", unsupported_platform: "不支持的分享链接",
             upstream_timeout: "平台响应超时", upstream_denied: "平台拒绝访问",
             upstream_not_found: "平台内容不存在", upstream_rate_limited: "平台限流",
@@ -970,7 +977,8 @@
                 douyin: $("globalCookieDouyin").value.trim(),
                 kuaishou: $("globalCookieKuaishou").value.trim(),
                 bilibili: $("globalCookieBilibili").value.trim(),
-                weibo: $("globalCookieWeibo").value.trim()
+                weibo: $("globalCookieWeibo").value.trim(),
+                yuanbao: $("globalCookieYuanbao").value.trim()
             };
             const payload = {};
             Object.keys(fields).forEach((platform) => {
@@ -987,6 +995,7 @@
             $("globalCookieKuaishou").value = "";
             $("globalCookieBilibili").value = "";
             $("globalCookieWeibo").value = "";
+            $("globalCookieYuanbao").value = "";
         }
 
         function renderCookieStatus(status) {
@@ -995,6 +1004,7 @@
             $("stateKuaishou").textContent = status.kuaishou ? "已保存" : "未保存";
             $("stateBilibili").textContent = status.bilibili ? "已保存" : "未保存";
             $("stateWeibo").textContent = status.weibo ? "已保存" : "未保存";
+            $("stateYuanbao").textContent = status.yuanbao ? "已保存" : "未保存";
         }
 
         async function loadCookieStatus() {

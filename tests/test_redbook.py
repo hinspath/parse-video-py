@@ -619,3 +619,58 @@ async def test_desktop_note_survives_unrelated_set_without_evaluating_js(monkeyp
     assert len(requests) == 1
     assert info.video_url == VIDEO_URL
     assert info.title == "Test note"
+
+
+@pytest.mark.asyncio
+async def test_desktop_undefined_retries_mobile_and_skips_empty_live_entry(monkeypatch):
+    def handler(request):
+        if request.headers["User-Agent"] != RedBook._MOBILE_USER_AGENT:
+            return httpx.Response(
+                200,
+                text='<script>window.__INITIAL_STATE__={"note":{"currentNoteId":"undefined"}}</script>',
+            )
+        note = {
+            "imageList": [
+                {
+                    "url": "https://sns-img.example.com/photo.jpg",
+                    "livePhoto": True,
+                    "stream": {"h264": [{}, None, {"masterUrl": VIDEO_URL}]},
+                }
+            ]
+        }
+        state = {"noteData": {"data": {"noteData": note}}}
+        return httpx.Response(
+            200,
+            text="<script>window.__INITIAL_STATE__=" + json.dumps(state) + "</script>",
+        )
+
+    _mock_client(monkeypatch, handler)
+    info = await RedBook().parse_share_url(SHARE_URL)
+    assert info.images[0].live_photo_url == VIDEO_URL
+
+
+@pytest.mark.asyncio
+async def test_no_media_does_not_count_as_success(monkeypatch):
+    html = _note_html(images=True).replace("urlDefault", "missing")
+    _mock_client(monkeypatch, lambda req: httpx.Response(200, text=html))
+    with pytest.raises(ValueError, match="未返回可用"):
+        await RedBook().parse_share_url(SHARE_URL)
+
+
+@pytest.mark.asyncio
+async def test_expired_mobile_supplement_does_not_discard_desktop_video(monkeypatch):
+    def handler(request):
+        if request.headers["User-Agent"] == RedBook._MOBILE_USER_AGENT:
+            return httpx.Response(
+                200,
+                text='<script>window.__INITIAL_STATE__={"note":{"currentNoteId":"undefined"}}</script>',
+            )
+        return httpx.Response(
+            200,
+            text=_note_html(
+                streams=[{"masterUrl": VIDEO_URL, "size": 250 * 1024 * 1024}]
+            ),
+        )
+
+    _mock_client(monkeypatch, handler)
+    assert (await RedBook().parse_share_url(SHARE_URL)).video_url == VIDEO_URL

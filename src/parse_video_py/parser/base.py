@@ -16,6 +16,7 @@ class VideoSource(Enum):
     PiPiXia = "pipixia"  # 皮皮虾
     WeiBo = "weibo"  # 微博
     WeiShi = "weishi"  # 微视
+    WeChatChannels = "wechat_channels"  # 微信视频号
     LvZhou = "lvzhou"  # 绿洲
     ZuiYou = "zuiyou"  # 最右
     QuanMin = "quanmin"  # 度小视(原 全民小视频)

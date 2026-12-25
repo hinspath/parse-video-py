@@ -7,6 +7,7 @@ import json
 import logging
 import os
 import sqlite3
+import tempfile
 import time
 from pathlib import Path
 from typing import Literal
@@ -22,6 +23,7 @@ from pydantic import BaseModel
 
 from parse_video_py import VideoSource, parse_stats, parse_video_id, parse_video_share_url
 from parse_video_py.parser.douyin import DouYin
+from parse_video_py.parser.wechat_channels import WeChatChannels, normalize_yuanbao_cookie
 from parse_video_py.utils import extract_url
 
 
@@ -317,7 +319,7 @@ def _admin_basic_auth_response() -> HTMLResponse:
 
 
 def _supported_cookie_platforms() -> tuple[str, ...]:
-    return ("redbook", "douyin", "kuaishou", "bilibili", "weibo")
+    return ("redbook", "douyin", "kuaishou", "bilibili", "weibo", "yuanbao")
 
 
 def _add_compat_fields(data: dict) -> dict:
@@ -482,23 +484,29 @@ def _read_platform_cookies() -> dict[str, str]:
     return cookies
 
 
-def _write_platform_cookies(cookies: dict[str, str]) -> dict[str, str]:
+def _write_platform_cookies(
+    cookies: dict[str, str], *, sync_douyin: bool = True
+) -> dict[str, str]:
     normalized = {
         platform: str(cookies.get(platform) or "").strip()
         for platform in _supported_cookie_platforms()
     }
     PLATFORM_COOKIE_FILE.parent.mkdir(parents=True, exist_ok=True)
-    PLATFORM_COOKIE_FILE.write_text(
-        json.dumps(normalized, ensure_ascii=False, indent=2),
-        encoding="utf-8",
+    # 临时文件默认仅属主可读写；写完再替换，避免并发读取半份凭据。
+    tmp = tempfile.NamedTemporaryFile(
+        mode="w", encoding="utf-8", dir=PLATFORM_COOKIE_FILE.parent, delete=False
     )
     try:
-        os.chmod(PLATFORM_COOKIE_FILE, 0o600)
-    except Exception:
-        pass
+        with tmp:
+            json.dump(normalized, tmp, ensure_ascii=False, indent=2)
+        os.replace(tmp.name, PLATFORM_COOKIE_FILE)
+    finally:
+        Path(tmp.name).unlink(missing_ok=True)
 
-    _write_persisted_douyin_cookie(normalized["douyin"])
-    DouYin.update_cookie(normalized["douyin"])
+    WeChatChannels.cookie = normalized["yuanbao"]
+    if sync_douyin:
+        _write_persisted_douyin_cookie(normalized["douyin"])
+        DouYin.update_cookie(normalized["douyin"])
     return normalized
 
 
@@ -575,10 +583,12 @@ def _write_web_proxy_enabled(enabled: bool) -> None:
         pass
 
 
-def _bootstrap_persisted_douyin_cookie() -> None:
-    cookie = _read_platform_cookies().get("douyin", "")
+def _bootstrap_persisted_cookies() -> None:
+    cookies = _read_platform_cookies()
+    cookie = cookies.get("douyin", "")
     if cookie:
         DouYin.update_cookie(cookie)
+    WeChatChannels.cookie = cookies.get("yuanbao", "")
 
 
 def _normalize_domain(value: str) -> str:
@@ -900,7 +910,7 @@ async def _resolve_redirect_url(url: str) -> str:
         return url
 
 
-_bootstrap_persisted_douyin_cookie()
+_bootstrap_persisted_cookies()
 
 
 @app.middleware("http")
@@ -1031,7 +1041,12 @@ async def get_platform_cookies_status_api(request: Request):
 
 @app.post("/api/platform_cookies")
 async def update_platform_cookies_api(request: Request, params: PlatformCookieUpdateParams):
-    if not _admin_request_is_authorized(request, params.password):
+    # 旧的抖音自动更新密码不能代替元宝管理权限。
+    if "yuanbao" in params.cookies:
+        authorized = _admin_basic_auth_is_valid(request)
+    else:
+        authorized = _admin_request_is_authorized(request, params.password)
+    if not authorized:
         return JSONResponse(
             status_code=403,
             content={"code": 403, "msg": "管理密码错误"},
@@ -1042,7 +1057,13 @@ async def update_platform_cookies_api(request: Request, params: PlatformCookieUp
         if platform in params.cookies:
             existing[platform] = str(params.cookies.get(platform) or "").strip()
 
-    saved = _write_platform_cookies(existing)
+    if "yuanbao" in params.cookies:
+        try:
+            existing["yuanbao"] = normalize_yuanbao_cookie(existing["yuanbao"])
+        except ValueError as exc:
+            return JSONResponse(status_code=400, content={"code": 400, "msg": str(exc)})
+
+    saved = _write_platform_cookies(existing, sync_douyin="douyin" in params.cookies)
     return {
         "code": 200,
         "msg": "平台 Cookie 已保存",

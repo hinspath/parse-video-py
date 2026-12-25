@@ -20,6 +20,7 @@ from .redbook import RedBook
 from .sixroom import SixRoom
 from .sohu import Sohu
 from .twitter import Twitter
+from .wechat_channels import WeChatChannels
 from .weibo import WeiBo
 from .weishi import WeiShi
 from .xigua import XiGua
@@ -147,6 +148,10 @@ video_source_info_mapping = {
     VideoSource.QQVideo: {
         "domain_list": ["v.qq.com", "m.v.qq.com"],
         "parser": QQVideo,
+    },
+    VideoSource.WeChatChannels: {
+        "domain_list": ["weixin.qq.com", "mp.weixin.qq.com"],
+        "parser": WeChatChannels,
     },
 }
 

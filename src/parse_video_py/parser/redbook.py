@@ -78,7 +78,12 @@ class RedBook(BaseParser):
                 except ValueError:
                     last_error = "小红书返回的笔记数据格式异常，请稍后重试"
                     continue
-                data, note_id = self._note_data(json_data)
+                try:
+                    data, note_id = self._note_data(json_data)
+                except ValueError as error:
+                    # 桌面页的 undefined 不一定意味着移动分享页也已失效。
+                    last_error = str(error)
+                    continue
                 if data:
                     break
             else:
@@ -153,11 +158,16 @@ class RedBook(BaseParser):
                     new_url = image_url
                     img_info.url = image_url
                 # 是否有 livephoto 视频地址
-                if img_item.get("livePhoto", False) and (
-                    h264_data := img_item.get("stream", {}).get("h264", [])
-                ):
-                    img_info.live_photo_url = h264_data[0]["masterUrl"]
+                if img_item.get("livePhoto"):
+                    stream = img_item.get("stream") or {}
+                    for entry in stream.get("h264") or []:
+                        if isinstance(entry, dict) and entry.get("masterUrl"):
+                            img_info.live_photo_url = entry["masterUrl"]
+                            break
                 images.append(img_info)
+
+        if not video_url and not images:
+            raise ValueError("小红书未返回可用的视频或图片，请重新分享笔记")
 
         user = data.get("user") or {}
         video_info = VideoInfo(
@@ -228,17 +238,18 @@ class RedBook(BaseParser):
     ) -> list[dict]:
         try:
             client.cookies.clear()
-            response = await client.get(
-                share_url, headers={"User-Agent": self._MOBILE_USER_AGENT}
+            response = await asyncio.wait_for(
+                client.get(share_url, headers={"User-Agent": self._MOBILE_USER_AGENT}),
+                timeout=self._NOTE_ATTEMPT_TIMEOUT,
             )
             response.raise_for_status()
             match = pattern.search(response.text)
             if not match:
                 return []
             state = chompjs.parse_js_object(match.group(1))
-        except (httpx.HTTPError, ValueError):
+            note, returned_note_id = self._note_data(state)
+        except (httpx.HTTPError, ValueError, asyncio.TimeoutError):
             return []
-        note, returned_note_id = self._note_data(state)
         if not note or returned_note_id != note_id:
             return []
         return self._get_video_streams(note)
