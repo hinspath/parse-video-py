@@ -187,6 +187,39 @@ async def test_failures_never_forward_credentials_or_expose_response(monkeypatch
     assert isinstance(error.value, YuanbaoSessionError) == (code in (401, 403))
 
 
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "stage, error",
+    [("yuanbao", httpx.ConnectTimeout), ("channels_feed", httpx.ReadTimeout)],
+)
+async def test_upstream_timeout_is_scoped_and_redacted(
+    monkeypatch, caplog, stage, error
+):
+    monkeypatch.setattr(WeChatChannels, "cookie", COOKIE)
+
+    def handle(req):
+        assert req.extensions["timeout"]["connect"] == 15
+        assert req.extensions["timeout"]["read"] == 15
+        if stage == "channels_feed" and req.url.host == "yuanbao.tencent.com":
+            return httpx.Response(
+                200,
+                json={
+                    "data": {
+                        "playable_url": "https://channels.weixin.qq.com/?token=private-preview&eid=e"
+                    }
+                },
+            )
+        raise error(COOKIE, request=req)
+
+    mock_http(monkeypatch, handle)
+    with pytest.raises(httpx.TimeoutException, match="视频号请求超时") as exc:
+        await parse_video_share_url(SHARE)
+    assert parse_stats.failure_reason(exc.value) == "upstream_timeout"
+    assert f"stage={stage} type={error.__name__} elapsed_ms=" in caplog.text
+    for private in (COOKIE, SHARE, "private-preview"):
+        assert private not in caplog.text and private not in str(exc.value)
+
+
 def test_no_false_success_and_only_valid_fallback_sources():
     feed = {"coverUrl": "https://mmbiz.qpic.cn/cover", "videoUrl": "https://127.0.0.1/"}
     with pytest.raises(ValueError, match="视频地址"):

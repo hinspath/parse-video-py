@@ -1,5 +1,6 @@
 """微信视频号公开分享链接。元宝登录态只用于换取本条作品的预览信息。"""
 
+import logging
 import re
 import secrets
 import time
@@ -8,6 +9,8 @@ from urllib.parse import parse_qs, urlencode, urlsplit
 import httpx
 
 from .base import BaseParser, VideoAuthor, VideoInfo, VideoQuality
+
+logger = logging.getLogger(__name__)
 
 
 class YuanbaoSessionError(ValueError):
@@ -109,7 +112,7 @@ class WeChatChannels(BaseParser):
 
         # 禁止自动跟随跳转；Cookie 不放到客户端默认头，更不能传给视频号或 CDN。
         async with httpx.AsyncClient(
-            timeout=httpx.Timeout(10, connect=5),
+            timeout=httpx.Timeout(15.0),
             follow_redirects=False,
             trust_env=False,
             headers={
@@ -120,6 +123,8 @@ class WeChatChannels(BaseParser):
                 ),
             },
         ) as client:
+            stage = "yuanbao"
+            started = time.monotonic()
             try:
                 response = await client.post(
                     self._PARSE,
@@ -155,6 +160,8 @@ class WeChatChannels(BaseParser):
                         "eid": eid,
                     }
                 )
+                stage = "channels_feed"
+                started = time.monotonic()
                 response = await client.post(
                     self._FEED,
                     params={
@@ -167,7 +174,14 @@ class WeChatChannels(BaseParser):
                     },
                     json={"baseReq": {"generalToken": token}, "exportId": eid},
                 )
-            except httpx.TimeoutException:
+            except httpx.TimeoutException as exc:
+                # 不打印请求、异常正文或预览参数，其中可能含有会话信息。
+                logger.warning(
+                    "WeChat Channels timeout stage=%s type=%s elapsed_ms=%.0f",
+                    stage,
+                    type(exc).__name__,
+                    (time.monotonic() - started) * 1000,
+                )
                 raise httpx.TimeoutException("视频号请求超时，请稍后重试") from None
             except httpx.HTTPError:
                 raise httpx.RequestError("视频号连接失败，请稍后重试") from None
